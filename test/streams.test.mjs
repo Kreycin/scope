@@ -1,11 +1,11 @@
 // Parallel streams: STATUS.md is the project index, each session keeps its own status/<slug>.md.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { streamPaths, streamFromLines, isStreamFile, loadStatusContext, streamLine, saveClause } from '../src/status.mjs';
+import { streamPaths, streamFromLines, isStreamFile, loadStatusContext, streamLine, saveClause, splitStreams, streamsContext } from '../src/status.mjs';
 import { markPending, pendingStream } from '../src/autoclear.mjs';
 import { loadState, saveState } from '../src/store.mjs';
 
@@ -79,7 +79,7 @@ test('a project without streams keeps the old single-file context', () => {
 });
 
 test('saveClause asks for stream sections when the stream file is not known yet', () => {
-  assert.match(saveClause('your stream file x', { stream: true }), /Goal, Done, Next, Open questions/);
+  assert.match(saveClause('your stream file x', { stream: true }), /Goal, State, Next, Open questions/);
 });
 
 test('auto clear hands the stream to the next session; session state keeps it', () => {
@@ -121,7 +121,7 @@ test('hook: a session that has not picked a stream is told to pick one, not to r
   writeFileSync(transcript, [prompt(0, 'x'), reply(1)].join('\n') + '\n');
   const out = hook('hook-prompt', dir, { session_id: 's9', transcript_path: transcript, prompt: 'ok next' }, tmp());
   assert.match(out.hookSpecificOutput.additionalContext, /status\/<slug>\.md \(the stream you work on/);
-  assert.match(out.hookSpecificOutput.additionalContext, /Goal, Done, Next, Open questions/);
+  assert.match(out.hookSpecificOutput.additionalContext, /Goal, State, Next, Open questions/);
 });
 
 test('status-next writes a stream file and starts a new one with its slug as title', () => {
@@ -132,4 +132,31 @@ test('status-next writes a stream file and starts a new one with its slug as tit
   const fresh = join(dir, 'status', 'c.md');
   execFileSync('node', ['bin/scope.mjs', 'status-next', fresh], { input: '1. gamma\n', env, encoding: 'utf8' });
   assert.equal(readFileSync(fresh, 'utf8'), '# c\n\n## Next\n1. gamma\n');
+});
+
+test('stream-close moves the file to status/done and drops its row from the index', () => {
+  const { dir, index, a, b } = project();
+  const out = execFileSync('node', ['bin/scope.mjs', 'stream-close', a], { env: { ...process.env, SCOPE_DATA_DIR: tmp() }, encoding: 'utf8' });
+  assert.match(out, /closed: moved to/);
+  assert.equal(existsSync(a), false);
+  assert.equal(existsSync(join(dir, 'status', 'done', 'a.md')), true);
+  assert.doesNotMatch(readFileSync(index, 'utf8'), /status\/a\.md/);
+  assert.match(readFileSync(index, 'utf8'), /## Decisions\n- d\n/);
+  assert.deepEqual(streamPaths(index), [b]);
+});
+
+test('streams unchanged for 14+ days are listed by name only', () => {
+  const { index, a, b } = project();
+  const later = Date.now() + 15 * 24 * 3600 * 1000;
+  assert.deepEqual(splitStreams([a, b], later), { fresh: [], old: [a, b] });
+  const ctx = streamsContext(index, readFileSync(index, 'utf8'), [a, b], null, 6000, later);
+  assert.match(ctx, /unchanged for 14\+ days, names only[^\n]*: a, b/);
+  assert.doesNotMatch(ctx, /alpha step/);
+  assert.match(streamsContext(index, readFileSync(index, 'utf8'), [a, b], null, 6000), /alpha step/);
+});
+
+test('a stream file over the cap is flagged in its list line', () => {
+  const { a } = project();
+  writeFileSync(a, '# a\n\n## Next\n1. alpha step\n' + 'x\n'.repeat(90));
+  assert.match(streamLine(a), /\[94 lines, cap 80: trim it before adding\]$/);
 });

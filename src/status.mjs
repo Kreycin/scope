@@ -1,6 +1,7 @@
 // Project state file: a short STATUS.md at the repo root that a fresh session reads
 // instead of inheriting a long conversation.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -10,6 +11,10 @@ export const STATUS_FILE = 'STATUS.md';
 // Parallel sessions in one project: STATUS.md is the index, each work stream keeps its own
 // status/<slug>.md, so two sessions never rewrite each other's Next (2026-11-17).
 export const STREAMS_DIR = 'status';
+export const DONE_DIR = 'done';
+export const STREAM_CAP = 80;
+export const STALE_DAYS = 14;
+const CLI = fileURLToPath(new URL('../bin/scope.mjs', import.meta.url));
 
 // Nearest STATUS.md walking up to the git root; never $HOME itself.
 export function findStatus(cwd, home = homedir()) {
@@ -96,7 +101,38 @@ export function streamLine(path, now = Date.now()) {
   } catch {}
   const next = /^## Next[^\n]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(text)?.[1] ?? '';
   const first = next.split('\n').map((l) => l.trim()).find((l) => l && !/^just done/i.test(l)) ?? '(no Next)';
-  return `- ${basename(path, '.md')} (updated ${day}): ${first.slice(0, 140)}`;
+  const lines = text.split('\n').length - 1;
+  const over = lines > STREAM_CAP ? ` [${lines} lines, cap ${STREAM_CAP}: trim it before adding]` : '';
+  return `- ${basename(path, '.md')} (updated ${day}): ${first.slice(0, 140)}${over}`;
+}
+
+export function splitStreams(paths, now = Date.now(), staleDays = STALE_DAYS) {
+  const fresh = [];
+  const old = [];
+  for (const p of paths) {
+    let age = 0;
+    try {
+      age = now - statSync(p).mtimeMs;
+    } catch {}
+    (age > staleDays * 24 * 3600 * 1000 ? old : fresh).push(p);
+  }
+  return { fresh, old };
+}
+
+export function closeStream(file) {
+  const p = resolve(file);
+  if (!isStreamFile(p)) throw new Error('stream-close needs a status/<slug>.md stream file path');
+  const slug = basename(p, '.md');
+  const dir = join(dirname(p), DONE_DIR);
+  const dest = join(dir, basename(p));
+  if (existsSync(dest)) throw new Error(`${dest} already exists`);
+  mkdirSync(dir, { recursive: true });
+  renameSync(p, dest);
+  const index = join(dirname(dirname(p)), STATUS_FILE);
+  const rows = readFileSync(index, 'utf8').split('\n');
+  const kept = rows.filter((l) => !(l.startsWith('|') && l.split('|')[1]?.trim() === slug));
+  if (kept.length !== rows.length) writeFileSync(index, kept.join('\n'));
+  return dest;
 }
 
 // The stream this session wrote last in this project: an Edit/Write of status/<slug>.md or a status-next on it.
@@ -126,27 +162,38 @@ export function streamFromLines(lines, statusPath) {
 
 const STREAM_RULE =
   `edit only your own stream file; touch STATUS.md only to add or close your row in its Streams table ` +
-  `(Goal, Decisions and shared Open questions there change only when the user decides something for the whole project)`;
+  `(Goal, Decisions and shared Open questions there change only when the user decides something for the whole project); ` +
+  `a stream file holds only what the next session needs to act (Goal, State, Next, Open questions): no history log, ` +
+  `no past approvals, and for state another tool tracks name the command instead of copying it; ` +
+  `when the stream's work is finished run \`node "${CLI}" stream-close "<stream file>"\` ` +
+  `(moves it to ${STREAMS_DIR}/${DONE_DIR}/ and drops its row)`;
 
 // Project with parallel streams: the index, plus this session's own stream when known,
 // else a one-line list so the session picks (or starts) its stream without loading the others.
-export function streamsContext(path, text, streams, own, maxChars) {
+export function streamsContext(path, text, streams, own, maxChars, now = Date.now()) {
   const index = text.length > maxChars ? text.slice(0, maxChars) : text;
   if (own) {
     let body = '';
     try {
       body = readFileSync(own, 'utf8');
     } catch {}
+    const lines = body.split('\n').length - 1;
+    const over = lines > STREAM_CAP ? ` Your stream file is ${lines} lines (cap ${STREAM_CAP}): trim it to current state before adding.` : '';
     if (body.length > maxChars) body = body.slice(0, maxChars);
     return (
       `scope: project index from ${path} and your stream ${own} (read these instead of asking what was done; ` +
-      `continue from your stream's Next; ${STREAM_RULE}):\n\n${index}\n\n--- ${own} ---\n\n${body}`
+      `continue from your stream's Next; ${STREAM_RULE}).${over}\n\n${index}\n\n--- ${own} ---\n\n${body}`
     );
   }
-  const list = streams.map((p) => streamLine(p)).join('\n') || '- (no stream files yet)';
+  const { fresh, old } = splitStreams(streams, now);
+  const older = old.length
+    ? `\n- unchanged for ${STALE_DAYS}+ days, names only (Read one only when the user's message is about it; ` +
+      `close it if its work is finished): ${old.map((p) => basename(p, '.md')).join(', ')}`
+    : '';
+  const list = (fresh.map((p) => streamLine(p, now)).join('\n') || (old.length ? '' : '- (no stream files yet)')) + older;
   return (
     `scope: project index from ${path}. This project runs parallel sessions, one work stream each, every stream in ` +
-    `${join(dirname(path), STREAMS_DIR)}/<slug>.md (Goal, Done, Next, Open questions; under 80 lines). ` +
+    `${join(dirname(path), STREAMS_DIR)}/<slug>.md (Goal, State, Next, Open questions; under ${STREAM_CAP} lines). ` +
     `Do not load them all. From the user's first message pick yours: continuing a stream below -> Read only that file ` +
     `and continue from its Next; new work -> create ${STREAMS_DIR}/<slug>.md and add a row to the Streams table; ` +
     `unclear -> ask the user which stream in one short question. Then ${STREAM_RULE}.\n\nStreams:\n${list}\n\n${index}`
@@ -247,7 +294,7 @@ export function saveClause(target, save = {}, ride = RIDE_ALONG) {
       `it replaces only Next and keeps the other sections (if you already Read the file in this session, one Edit of Next works too).` + ride;
   }
   if (save.stream) {
-    return `write ${target} in one Write call (Goal, Done, Next, Open questions; under ~80 lines; ` +
+    return `write ${target} in one Write call (Goal, State, Next, Open questions; under ~80 lines; ` +
       `rewrite stale lines instead of appending; keep an existing file's language and layout) and do not Read it back.` + ride;
   }
   return `write ${target} in one Write call (Goal, Done, Decisions, Key files, Next, Open questions; under ~80 lines; ` +

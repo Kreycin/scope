@@ -3,8 +3,8 @@
 Goal: <one line: what this stream (clip, topic, feature) is for>
 Updated: <YYYY-MM-DD>
 
-## Done
-- <finished steps, one line each>
+## State
+- <what is true now, one line each; replace lines, do not append a log; for state another tool tracks, name the command>
 
 ## Key files
 - `<path>`: <what it holds>

@@ -10,7 +10,7 @@ import { findBigSkills, readNewLines, bigSkillNote } from '../src/bigskill.mjs';
 import { idleCheck } from '../src/idle.mjs';
 import { audit, formatAudit, lastContextTokens } from '../src/audit.mjs';
 import { breakdownAll, formatBreakdown } from '../src/breakdown.mjs';
-import { loadStatusContext, isTrusted, privateStatusPath, loadPrivateStatus, findStatus, statusFreshness, replaceNext, STATUS_FILE, streamPaths, hasStreamsTable, streamFromLines, isStreamFile, STREAMS_DIR } from '../src/status.mjs';
+import { loadStatusContext, isTrusted, privateStatusPath, loadPrivateStatus, findStatus, statusFreshness, replaceNext, STATUS_FILE, streamPaths, hasStreamsTable, streamFromLines, isStreamFile, STREAMS_DIR, closeStream } from '../src/status.mjs';
 import { simulateAll, formatSimulation } from '../src/simulate.mjs';
 import { windowAll, formatWindow } from '../src/window.mjs';
 import { loadState, saveState, pruneSessions, log } from '../src/store.mjs';
@@ -47,6 +47,8 @@ const USAGE = `scope — keep only the connectors a task needs
       Change switches in the user config (for example autoClear=on idleBlock=off).
   scope status-next <file>
       Replace the Next section of a STATUS.md (or private handoff file) with stdin.
+  scope stream-close <file>
+      Move a finished status/<slug>.md stream to status/done/ and drop its row from STATUS.md.
   scope hook-prompt | hook-start | hook-pre-read
       Claude Code hooks (UserPromptSubmit / SessionStart / PreToolUse Read); read hook JSON on stdin.
 
@@ -279,6 +281,12 @@ async function main() {
     writeFileSync(file, text);
     const lines = text.split('\n').length - 1;
     console.log(`saved Next in ${file} (${lines} lines${lines > 80 ? '; over 80, trim the other sections' : ''})`);
+    return;
+  }
+
+  if (cmd === 'stream-close') {
+    if (!rest[0]) throw new Error('stream-close needs a status/<slug>.md stream file path');
+    console.log(`closed: moved to ${closeStream(rest[0])}`);
     return;
   }
 
