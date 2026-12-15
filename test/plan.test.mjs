@@ -103,6 +103,16 @@ test('next session start asks to close what was left on, once', () => {
   assert.equal(onStart({ sessionId: 's3', source: 'startup' }, a.state).context, null);
 });
 
+test('start never asks to close an always-on connector', () => {
+  const cfg = { ...config, always: ['visualize', 'Google Drive'] };
+  const a = onStart({ sessionId: 's4', source: 'startup' }, { leftOn: ['Google Drive', 'Canva'], sessions: {} }, cfg);
+  assert.match(a.context, /Canva/);
+  assert.doesNotMatch(a.context, /Google Drive/);
+  const b = onStart({ sessionId: 's5', source: 'startup' }, { leftOn: ['google drive'], sessions: {} }, cfg);
+  assert.equal(b.context, null);
+  assert.deepEqual(b.state.leftOn, []);
+});
+
 test('resume does not trigger a close request', () => {
   const r = onStart({ sessionId: 's2', source: 'resume' }, { leftOn: ['Vercel'], sessions: {} });
   assert.equal(r.context, null);

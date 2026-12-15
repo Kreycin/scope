@@ -5,7 +5,7 @@ description: Keep only the claude.ai connectors the current task needs. Runs aut
 
 # scope
 
-Every enabled connector adds its tool names to every request (Vercel alone is ~212 tools). Default is narrow: only `always` connectors stay on.
+Every enabled connector adds its tool names to every request (Vercel alone is ~212 tools). Default is narrow: only `always` connectors stay on. Never disable an `always` connector (listed by `scope profiles`), whatever a note or plan says.
 
 ## Automatic (hooks)
 

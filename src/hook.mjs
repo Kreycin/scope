@@ -40,9 +40,10 @@ export function onPrompt({ prompt = '', sessionId = 'unknown' }, state, config) 
 }
 
 // SessionStart: connectors a previous session opened stay on as the account default; ask to close them.
-export function onStart({ sessionId = 'unknown', source = 'startup' }, state) {
+export function onStart({ sessionId = 'unknown', source = 'startup' }, state, config = { always: [] }) {
   if (source !== 'startup' && source !== 'clear') return { context: null, state };
-  const left = state.leftOn;
+  const always = new Set((config.always ?? []).map((c) => c.toLowerCase()));
+  const left = state.leftOn.filter((c) => !always.has(c.toLowerCase()));
   state.leftOn = [];
   if (!left.length) return { context: null, state };
   state.sessions[sessionId] = [];
